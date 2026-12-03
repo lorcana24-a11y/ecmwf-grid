@@ -261,12 +261,20 @@ def download(args):
             try:
                 if not os.path.exists(target):
                     print(f'Downloading {sn} ({len(steps)} steps)...')
-                    r = client.retrieve(param=sn, target=target, **req, **EXTRA.get(key, {}))
+                    try:
+                        r = client.retrieve(param=sn, target=target, **req, **EXTRA.get(key, {}))
+                    except Exception as e0:
+                        # gusts are a maximum over the previous 3 h, so ECMWF publishes no step 0 for them and
+                        # refuses the whole request if step 0 is in it: ask again without step 0
+                        if 0 not in steps or len(steps) < 2:
+                            raise
+                        print(f'  {sn}: whole request refused ({str(e0)[:80]}); trying again without step 0')
+                        r = client.retrieve(param=sn, target=target, **{**req, 'step': steps[1:]}, **EXTRA.get(key, {}))
                     if run is None and getattr(r, 'datetime', None):
                         run = r.datetime.replace(tzinfo=None)
                 fields = read_grib(target, grid, args.bbox, args.res)
-                if key in ('gust', 'ptype') and 0 not in fields and len(steps) > 1 and steps[1] in fields:
-                    fields[0] = fields[steps[1]]   # gusts are a maximum since the previous step, so step 0 does not exist: reuse the first
+                if 0 not in fields and len(steps) > 1 and steps[1] in fields and key in ('gust', 'ptype'):
+                    fields[0] = fields[steps[1]]   # no step 0 for a maximum over the previous hours: reuse the first step
                 if not all(s in fields for s in steps):
                     miss = [s for s in steps if s not in fields]
                     raise RuntimeError(f'forecast steps missing in the file: {miss[:6]}{"..." if len(miss) > 6 else ""} (got {len(fields)} of {len(steps)})')
